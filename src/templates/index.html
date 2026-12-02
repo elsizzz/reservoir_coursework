@@ -1,0 +1,906 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Резервуарная выборка для формирования обучающей подвыборки</title>
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+    <style>
+        * { box-sizing: border-box; }
+        body {
+            font-family: "Segoe UI", Arial, sans-serif;
+            margin: 0;
+            background: #f0f2f5;
+            color: #222;
+            font-size: 14px;
+        }
+
+        /* Верхнее меню (аналог QMenuBar) */
+        .menubar {
+            background: #ffffff;
+            border-bottom: 1px solid #d9dce0;
+            display: flex;
+            align-items: center;
+            padding: 0 16px;
+            height: 38px;
+            gap: 4px;
+            position: sticky;
+            top: 0;
+            z-index: 100;
+        }
+        .menu-item {
+            position: relative;
+        }
+        .menu-trigger {
+            background: transparent;
+            border: none;
+            padding: 6px 12px;
+            border-radius: 4px;
+            cursor: pointer;
+            font-size: 13px;
+            color: #222;
+            font-weight: 500;
+        }
+        .menu-trigger:hover { background: #e8eef7; }
+        .dropdown {
+            display: none;
+            position: absolute;
+            top: 100%;
+            left: 0;
+            min-width: 260px;
+            background: #fff;
+            border: 1px solid #cfd4dc;
+            border-radius: 6px;
+            box-shadow: 0 6px 18px rgba(0, 0, 0, 0.12);
+            padding: 4px 0;
+            z-index: 200;
+        }
+        .menu-item:hover .dropdown { display: block; }
+        .dropdown button, .dropdown a {
+            display: flex;
+            justify-content: space-between;
+            width: 100%;
+            background: transparent;
+            border: none;
+            padding: 8px 14px;
+            text-align: left;
+            cursor: pointer;
+            font-size: 13px;
+            color: #222;
+            text-decoration: none;
+        }
+        .dropdown button:hover, .dropdown a:hover { background: #eef4fc; }
+        .dropdown hr { border: none; border-top: 1px solid #e5e7eb; margin: 4px 0; }
+        .shortcut { color: #777; font-size: 12px; }
+        .menu-right { margin-left: auto; font-size: 12px; color: #555; }
+        .menu-right a { color: #1976d2; text-decoration: none; font-weight: 600; }
+
+        /* Основной контейнер */
+        .container { max-width: 1240px; margin: 14px auto; padding: 0 16px 24px; }
+
+        /* Группа параметров (аналог QGroupBox) */
+        .group-box {
+            background: #fff;
+            border: 1px solid #d5d9e0;
+            border-radius: 8px;
+            padding: 14px 16px;
+            margin-bottom: 12px;
+            box-shadow: 0 1px 4px rgba(0, 0, 0, 0.04);
+        }
+        .group-title {
+            font-weight: 600;
+            font-size: 14px;
+            color: #1f2937;
+            margin: 0 0 12px 0;
+        }
+        .params-grid {
+            display: grid;
+            grid-template-columns: 2fr 2fr 1.2fr;
+            gap: 18px;
+            align-items: start;
+        }
+        .form-row {
+            display: grid;
+            grid-template-columns: 165px 1fr;
+            align-items: center;
+            gap: 8px;
+            margin-bottom: 10px;
+        }
+        .form-row label { font-size: 13px; color: #333; }
+        .form-row input, .form-row select {
+            width: 100%;
+            padding: 6px 8px;
+            border: 1px solid #c5cbd3;
+            border-radius: 5px;
+            font-size: 13px;
+            background: #fff;
+        }
+        .form-row input:disabled {
+            background: #f1f3f5;
+            color: #888;
+            cursor: not-allowed;
+        }
+        .source-label {
+            font-weight: 700;
+            color: #1b5e20;
+            font-size: 13px;
+            word-break: break-all;
+        }
+        .btn-stack {
+            display: flex;
+            flex-direction: column;
+            gap: 8px;
+        }
+        .btn {
+            padding: 8px 12px;
+            border: 1px solid #c5cbd3;
+            border-radius: 5px;
+            background: #f8f9fa;
+            color: #222;
+            cursor: pointer;
+            font-size: 13px;
+            font-weight: 500;
+            transition: background 0.15s;
+        }
+        .btn:hover { background: #e9ecef; }
+        .btn-primary {
+            background: #1976d2;
+            border-color: #1565c0;
+            color: #fff;
+            font-weight: 600;
+            padding: 10px 12px;
+        }
+        .btn-primary:hover { background: #1565c0; }
+        .btn-danger {
+            background: #fff5f5;
+            border-color: #f5c2c7;
+            color: #b71c1c;
+        }
+        .btn-danger:hover { background: #fde2e4; }
+
+        /* Строка сводных метрик */
+        .stats-bar {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 20px;
+            padding: 8px 14px;
+            background: #fff;
+            border: 1px solid #d5d9e0;
+            border-radius: 8px;
+            margin-bottom: 12px;
+            font-size: 13px;
+            color: #333;
+        }
+        .stats-bar span strong { color: #111; }
+
+        /* Вкладки (аналог QTabWidget) */
+        .tabs-container {
+            background: #fff;
+            border: 1px solid #d5d9e0;
+            border-radius: 8px;
+            margin-bottom: 12px;
+            overflow: hidden;
+        }
+        .tab-header {
+            display: flex;
+            background: #f4f6f8;
+            border-bottom: 1px solid #d5d9e0;
+        }
+        .tab-btn {
+            padding: 10px 18px;
+            border: none;
+            background: transparent;
+            cursor: pointer;
+            font-size: 13px;
+            font-weight: 600;
+            color: #555;
+            border-bottom: 2px solid transparent;
+        }
+        .tab-btn.active {
+            background: #fff;
+            color: #1976d2;
+            border-bottom: 2px solid #1976d2;
+        }
+        .tab-pane {
+            display: none;
+            padding: 14px;
+            min-height: 320px;
+        }
+        .tab-pane.active { display: block; }
+
+        /* Таблицы */
+        .table-wrap {
+            max-height: 360px;
+            overflow: auto;
+            border: 1px solid #e5e7eb;
+            border-radius: 5px;
+        }
+        table { width: 100%; border-collapse: collapse; font-size: 13px; }
+        th, td { border-bottom: 1px solid #e5e7eb; padding: 7px 10px; text-align: left; white-space: nowrap; }
+        th { background: #f8f9fa; position: sticky; top: 0; font-weight: 600; color: #333; }
+        tbody tr:hover { background: #f5f9ff; }
+        .empty-state { text-align: center; color: #777; padding: 40px 10px; }
+
+        /* Графики (2 графика рядом, как в AnalyticsCanvas) */
+        .charts-grid {
+            display: grid;
+            grid-template-columns: 1fr 1fr;
+            gap: 18px;
+        }
+        .chart-card {
+            border: 1px solid #e5e7eb;
+            border-radius: 6px;
+            padding: 12px;
+            background: #fff;
+            height: 330px;
+            position: relative;
+        }
+        .chart-card h4 { margin: 0 0 8px 0; font-size: 14px; text-align: center; color: #333; }
+        .chart-canvas-wrap { position: relative; height: 280px; width: 100%; }
+
+        /* Лог активности */
+        #logBox {
+            background: #1e1e1e;
+            color: #dcdcdc;
+            font-family: Consolas, "Courier New", monospace;
+            font-size: 12px;
+            padding: 10px 12px;
+            border-radius: 5px;
+            height: 145px;
+            overflow-y: auto;
+            line-height: 1.45;
+        }
+
+        /* Модальные окна (Справка и О программе) */
+        .modal-backdrop {
+            display: none;
+            position: fixed;
+            inset: 0;
+            background: rgba(0, 0, 0, 0.45);
+            z-index: 500;
+            align-items: center;
+            justify-content: center;
+            padding: 16px;
+        }
+        .modal-backdrop.open { display: flex; }
+        .modal {
+            background: #fff;
+            border-radius: 8px;
+            max-width: 720px;
+            width: 100%;
+            max-height: 85vh;
+            display: flex;
+            flex-direction: column;
+            box-shadow: 0 12px 32px rgba(0, 0, 0, 0.25);
+        }
+        .modal-header {
+            padding: 14px 18px;
+            border-bottom: 1px solid #e5e7eb;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+        }
+        .modal-header h3 { margin: 0; font-size: 16px; }
+        .modal-body {
+            padding: 16px 20px;
+            overflow-y: auto;
+            line-height: 1.55;
+            font-size: 14px;
+        }
+        .modal-body h2 { margin-top: 0; font-size: 18px; }
+        .modal-body h3 { font-size: 15px; margin: 14px 0 6px; color: #1976d2; }
+        .modal-body ul, .modal-body ol { padding-left: 20px; margin: 6px 0; }
+        .modal-body code { background: #f1f3f5; padding: 1px 5px; border-radius: 3px; }
+        .modal-footer {
+            padding: 10px 18px;
+            border-top: 1px solid #e5e7eb;
+            display: flex;
+            justify-content: flex-end;
+        }
+
+        @media (max-width: 960px) {
+            .params-grid, .charts-grid { grid-template-columns: 1fr; }
+        }
+    </style>
+</head>
+<body>
+
+<!-- Скрытый input для выбора CSV -->
+<input type="file" id="csvFileInput" accept=".csv,text/csv" style="display: none;">
+
+<!-- Верхнее меню -->
+<nav class="menubar">
+    <div class="menu-item">
+        <button class="menu-trigger" type="button">Файл</button>
+        <div class="dropdown">
+            <button type="button" id="menuLoadCsv">Загрузить CSV-поток...</button>
+            <button type="button" id="menuExportCsv">Экспортировать подвыборку в CSV...</button>
+            <hr>
+            <button type="button" id="menuResetSrc">Вернуть синтетический поток</button>
+        </div>
+    </div>
+
+    <div class="menu-item">
+        <button class="menu-trigger" type="button">Справка</button>
+        <div class="dropdown">
+            <button type="button" id="menuHelp">
+                <span>Руководство пользователя</span>
+                <span class="shortcut">F1</span>
+            </button>
+            <hr>
+            <button type="button" id="menuAbout">О программе</button>
+        </div>
+    </div>
+
+    <div class="menu-right">
+        Веб-версия (FastAPI) &bull; <a href="/docs" target="_blank">Swagger API (/docs)</a>
+    </div>
+</nav>
+
+<div class="container">
+    <!-- Панель параметров -->
+    <div class="group-box">
+        <div class="group-title">Параметры формирования обучающей подвыборки</div>
+        <div class="params-grid">
+            <div>
+                <div class="form-row">
+                    <label for="algorithm">Алгоритм выборки:</label>
+                    <select id="algorithm">
+                        <option value="algorithm_r">Algorithm R (классический)</option>
+                        <option value="algorithm_l">Algorithm L (оптимальный с пропуском)</option>
+                        <option value="stratified_r">Stratified Reservoir (стратифицированный)</option>
+                    </select>
+                </div>
+                <div class="form-row">
+                    <label for="stream_size">Размер потока (N):</label>
+                    <input id="stream_size" type="number" value="10000" min="50" max="500000" step="1000">
+                </div>
+                <div class="form-row">
+                    <label for="reservoir_size">Размер резервуара (k):</label>
+                    <input id="reservoir_size" type="number" value="500" min="10" max="50000" step="50">
+                </div>
+            </div>
+
+            <div>
+                <div class="form-row">
+                    <label for="minority_ratio">Доля минорного класса:</label>
+                    <input id="minority_ratio" type="number" value="0.15" min="0.02" max="0.50" step="0.05">
+                </div>
+                <div class="form-row">
+                    <label for="seed">Random Seed:</label>
+                    <input id="seed" type="number" value="42" min="0" max="999999">
+                </div>
+                <div class="form-row">
+                    <label>Источник данных:</label>
+                    <span id="lblSource" class="source-label">Синтетический поток</span>
+                </div>
+            </div>
+
+            <div class="btn-stack">
+                <button type="button" id="btnRun" class="btn btn-primary">Запустить выборку и обучение</button>
+                <button type="button" id="btnCsv" class="btn">Выбрать CSV-файл</button>
+                <button type="button" id="btnResetSrc" class="btn">Вернуть синтетический поток</button>
+                <button type="button" id="btnClear" class="btn btn-danger">Очистить историю БД</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Строка сводных метрик -->
+    <div class="stats-bar">
+        <span><strong>БД:</strong> {{ db_backend }}</span>
+        <span id="lblTotalRuns"><strong>Всего запусков:</strong> 0</span>
+        <span id="lblLastMetrics"><strong>Последний запуск:</strong> —</span>
+    </div>
+
+    <!-- Вкладки -->
+    <div class="tabs-container">
+        <div class="tab-header">
+            <button type="button" class="tab-btn active" data-tab="tabHistory">История экспериментов</button>
+            <button type="button" class="tab-btn" data-tab="tabSubsample">Обучающая подвыборка (превью)</button>
+            <button type="button" class="tab-btn" data-tab="tabCharts">Графики анализа</button>
+        </div>
+
+        <!-- Вкладка 1: История экспериментов -->
+        <div id="tabHistory" class="tab-pane active">
+            <div class="table-wrap">
+                <table>
+                    <thead>
+                        <tr>
+                            <th>ID</th>
+                            <th>Время (UTC)</th>
+                            <th>Алгоритм</th>
+                            <th>Источник</th>
+                            <th>Поток N</th>
+                            <th>Резервуар k</th>
+                            <th>Время (мс)</th>
+                            <th>Accuracy</th>
+                            <th>F1-macro</th>
+                        </tr>
+                    </thead>
+                    <tbody id="historyBody">
+                        <tr><td colspan="9" class="empty-state">Нет сохранённых запусков</td></tr>
+                    </tbody>
+                </table>
+            </div>
+        </div>
+
+        <!-- Вкладка 2: Превью подвыборки -->
+        <div id="tabSubsample" class="tab-pane">
+            <div class="table-wrap">
+                <table id="subsampleTable">
+                    <thead id="subsampleHead"></thead>
+                    <tbody id="subsampleBody">
+                        <tr><td class="empty-state">Запустите выборку, чтобы увидеть сформированную обучающую подвыборку (до 200 строк).</td></tr>
+                    </tbody>
+                </table>
+            </div>
+        </div>
+
+        <!-- Вкладка 3: Графики анализа -->
+        <div id="tabCharts" class="tab-pane">
+            <div class="charts-grid">
+                <div class="chart-card">
+                    <h4>Качество ML-модели по запускам</h4>
+                    <div class="chart-canvas-wrap">
+                        <canvas id="metricsChart"></canvas>
+                    </div>
+                </div>
+                <div class="chart-card">
+                    <h4>Баланс классов (последний запуск)</h4>
+                    <div class="chart-canvas-wrap">
+                        <canvas id="balanceChart"></canvas>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Панель логирования активности -->
+    <div class="group-box" style="margin-bottom: 0;">
+        <div class="group-title">Лог активности</div>
+        <div id="logBox"></div>
+    </div>
+</div>
+
+<!-- Модальное окно: Руководство пользователя -->
+<div id="helpModal" class="modal-backdrop">
+    <div class="modal">
+        <div class="modal-header">
+            <h3>Справка — Руководство пользователя</h3>
+            <button type="button" class="btn" data-close="helpModal">&times;</button>
+        </div>
+        <div class="modal-body">
+            <h2>Руководство пользователя</h2>
+            <p>
+                Приложение предназначено для формирования обучающей подвыборки фиксированного размера <b>k</b>
+                из потока данных размера <b>N</b> за один проход с помощью алгоритмов резервуарной выборки
+                и последующей оценки качества модели классификации (<i>LogisticRegression</i>).
+            </p>
+
+            <h3>1. Быстрый старт (синтетический поток)</h3>
+            <ol>
+                <li>Выберите алгоритм в поле <b>«Алгоритм выборки»</b>.</li>
+                <li>Задайте <b>Размер потока (N)</b> и <b>Размер резервуара (k)</b> (должно выполняться условие <i>k &le; N</i>).</li>
+                <li>Укажите <b>Долю минорного класса</b> (от 0.02 до 0.50) и <b>Random Seed</b> для воспроизводимости.</li>
+                <li>Нажмите кнопку <b>«Запустить выборку и обучение»</b>.</li>
+                <li>Изучите результат в таблице истории, вкладке превью подвыборки и на графиках.</li>
+            </ol>
+
+            <h3>2. Работа с собственным CSV-файлом</h3>
+            <ol>
+                <li>Нажмите <b>«Выбрать CSV-файл»</b> (или меню <b>Файл &rarr; Загрузить CSV-поток...</b>).</li>
+                <li>Укажите желаемый размер резервуара <b>k</b> и алгоритм выборки.</li>
+                <li>Нажмите <b>«Запустить выборку и обучение»</b>. Программа читает файл построчно,
+                    откладывая 20% записей в тестовый набор.</li>
+                <li>Чтобы вернуться к встроенному генератору, нажмите <b>«Вернуть синтетический поток»</b>.</li>
+            </ol>
+            <p><b>Требования к формату CSV:</b></p>
+            <ul>
+                <li>Кодировка UTF-8, разделитель — запятая.</li>
+                <li>Первая строка — заголовки столбцов (минимум 2 столбца).</li>
+                <li>Все столбцы, кроме последнего — числовые признаки.</li>
+                <li>Последний столбец — целочисленная метка класса (например, <code>0</code> и <code>1</code>; минимум 2 класса).</li>
+            </ul>
+
+            <h3>3. Описание алгоритмов</h3>
+            <ul>
+                <li><b>Algorithm R (классический)</b> — базовый однопроходный алгоритм Виттера. Обеспечивает равную вероятность <i>k/N</i> для каждого элемента потока. Сложность: <i>O(N)</i> по времени, <i>O(k)</i> по памяти.</li>
+                <li><b>Algorithm L (оптимальный с пропуском)</b> — ускоренный алгоритм с геометрическим пропуском элементов. Сокращает число обращений к ГСЧ до <i>O(k(1 + log(N/k)))</i>.</li>
+                <li><b>Stratified Reservoir (стратифицированный)</b> — поддерживает отдельные резервуары по классам и выравнивает баланс классов в итоговой обучающей подвыборке. Рекомендуется для несбалансированных потоков.</li>
+            </ul>
+
+            <h3>4. Вкладки и экспорт результатов</h3>
+            <ul>
+                <li><b>История экспериментов</b> — все сохранённые в БД (PostgreSQL или SQLite) запуски, время выборки и метрики <i>Accuracy</i> и <i>F1-macro</i>.</li>
+                <li><b>Обучающая подвыборка (превью)</b> — первые 200 записей, попавших в резервуар в последнем запуске.</li>
+                <li><b>Графики анализа</b> — динамика метрик модели по запускам и сравнение баланса классов в исходном потоке и в подвыборке.</li>
+                <li><b>Экспорт в CSV</b> — меню <b>Файл &rarr; Экспортировать подвыборку в CSV...</b> скачивает последнюю сформированную обучающую подвыборку на диск.</li>
+                <li><b>Лог активности</b> — журнал всех действий и сообщений об ошибках в нижней части страницы.</li>
+            </ul>
+
+            <h3>5. Горячие клавиши</h3>
+            <ul>
+                <li><b>F1</b> — открыть руководство пользователя.</li>
+                <li><b>Esc</b> — закрыть открытое модальное окно.</li>
+            </ul>
+        </div>
+        <div class="modal-footer">
+            <button type="button" class="btn btn-primary" data-close="helpModal">Закрыть</button>
+        </div>
+    </div>
+</div>
+
+<!-- Модальное окно: О программе -->
+<div id="aboutModal" class="modal-backdrop">
+    <div class="modal" style="max-width: 520px;">
+        <div class="modal-header">
+            <h3>О программе</h3>
+            <button type="button" class="btn" data-close="aboutModal">&times;</button>
+        </div>
+        <div class="modal-body">
+            <p><strong>Курсовая работа:</strong> «Реализация алгоритма резервуарной выборки для формирования обучающей подвыборки».</p>
+            <p><strong>Алгоритмы:</strong> Algorithm R, Algorithm L, Stratified Reservoir Sampling.</p>
+            <p><strong>Стек:</strong> Python 3.12, PySide6, FastAPI, scikit-learn, SQLAlchemy, PostgreSQL, Docker.</p>
+            <p>Для открытия подробной инструкции нажмите <strong>F1</strong> или выберите <strong>«Справка &rarr; Руководство пользователя»</strong>.</p>
+        </div>
+        <div class="modal-footer">
+            <button type="button" class="btn btn-primary" data-close="aboutModal">Закрыть</button>
+        </div>
+    </div>
+</div>
+
+<script>
+    let selectedCsvFile = null;
+    let cachedHistory = [];
+    let latestRecord = null;
+    let metricsChart = null;
+    let balanceChart = null;
+
+    const el = {
+        algorithm: document.getElementById("algorithm"),
+        streamSize: document.getElementById("stream_size"),
+        reservoirSize: document.getElementById("reservoir_size"),
+        minorityRatio: document.getElementById("minority_ratio"),
+        seed: document.getElementById("seed"),
+        lblSource: document.getElementById("lblSource"),
+        lblTotalRuns: document.getElementById("lblTotalRuns"),
+        lblLastMetrics: document.getElementById("lblLastMetrics"),
+        csvFileInput: document.getElementById("csvFileInput"),
+        historyBody: document.getElementById("historyBody"),
+        subsampleHead: document.getElementById("subsampleHead"),
+        subsampleBody: document.getElementById("subsampleBody"),
+        logBox: document.getElementById("logBox"),
+    };
+
+    function addLog(message) {
+        const ts = new Date().toLocaleTimeString("ru-RU");
+        const line = document.createElement("div");
+        line.textContent = `[${ts}] ${message}`;
+        el.logBox.appendChild(line);
+        el.logBox.scrollTop = el.logBox.scrollHeight;
+    }
+
+    function openModal(id) {
+        document.getElementById(id).classList.add("open");
+    }
+
+    function closeModal(id) {
+        document.getElementById(id).classList.remove("open");
+    }
+
+    function closeAllModals() {
+        document.querySelectorAll(".modal-backdrop.open").forEach(m => m.classList.remove("open"));
+    }
+
+    // Переключение вкладок
+    document.querySelectorAll(".tab-btn").forEach(btn => {
+        btn.addEventListener("click", () => {
+            document.querySelectorAll(".tab-btn").forEach(b => b.classList.remove("active"));
+            document.querySelectorAll(".tab-pane").forEach(p => p.classList.remove("active"));
+            btn.classList.add("active");
+            const tabId = btn.dataset.tab;
+            document.getElementById(tabId).classList.add("active");
+            if (tabId === "tabCharts") {
+                renderCharts();
+            }
+        });
+    });
+
+    // Выбор CSV-файла
+    function triggerCsvPicker() {
+        el.csvFileInput.value = "";
+        el.csvFileInput.click();
+    }
+
+    el.csvFileInput.addEventListener("change", (e) => {
+        const file = e.target.files[0];
+        if (!file) return;
+        selectedCsvFile = file;
+        el.lblSource.textContent = `CSV: ${file.name}`;
+        el.streamSize.disabled = true;
+        el.minorityRatio.disabled = true;
+        addLog(`Выбран внешний источник CSV: ${file.name}`);
+    });
+
+    function resetSource() {
+        selectedCsvFile = null;
+        el.csvFileInput.value = "";
+        el.lblSource.textContent = "Синтетический поток";
+        el.streamSize.disabled = false;
+        el.minorityRatio.disabled = false;
+        addLog("Источник данных сброшен на синтетический поток.");
+    }
+
+    // Запуск выборки и обучения
+    async function runExperiment() {
+        const algo = el.algorithm.value;
+        const k = Number(el.reservoirSize.value);
+        const seed = Number(el.seed.value);
+
+        addLog(`Запуск выборки: алгоритм=${algo}, k=${k}, seed=${seed}...`);
+
+        try {
+            let res;
+            if (selectedCsvFile) {
+                const formData = new FormData();
+                formData.append("file", selectedCsvFile);
+                formData.append("algorithm", algo);
+                formData.append("reservoir_size", String(k));
+                formData.append("seed", String(seed));
+                res = await fetch("/api/experiments/upload-csv", {
+                    method: "POST",
+                    body: formData,
+                });
+            } else {
+                const payload = {
+                    algorithm: algo,
+                    stream_size: Number(el.streamSize.value),
+                    reservoir_size: k,
+                    minority_ratio: Number(el.minorityRatio.value),
+                    seed: seed,
+                };
+                res = await fetch("/api/experiments/run", {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify(payload),
+                });
+            }
+
+            const body = await res.json();
+            if (!res.ok) {
+                const msg = body.detail || "Ошибка выполнения эксперимента";
+                addLog(`ОШИБКА: ${msg}`);
+                alert(`Ошибка выполнения: ${msg}`);
+                return;
+            }
+
+            latestRecord = body;
+            populateSubsampleTable(body.preview || []);
+            el.lblLastMetrics.innerHTML =
+                `<strong>Последний запуск (#${body.id}):</strong> ` +
+                `Accuracy=${body.accuracy.toFixed(4)} | F1=${body.f1_score.toFixed(4)} | ` +
+                `Время=${body.sampling_time_ms.toFixed(2)} мс`;
+
+            addLog(
+                `Готово (#${body.id}): обработано N=${body.stream_size}, выбрано k=${body.reservoir_size}, ` +
+                `Accuracy=${body.accuracy.toFixed(4)}, F1=${body.f1_score.toFixed(4)}, ` +
+                `баланс=${JSON.stringify(body.sample_distribution)}`
+            );
+
+            await loadHistory();
+        } catch (err) {
+            addLog(`НЕПРЕДВИДЕННАЯ ОШИБКА: ${err.message}`);
+            alert(`Ошибка сети: ${err.message}`);
+        }
+    }
+
+    function populateSubsampleTable(preview) {
+        if (!preview || preview.length === 0) {
+            el.subsampleHead.innerHTML = "";
+            el.subsampleBody.innerHTML =
+                '<tr><td class="empty-state">Подвыборка пуста.</td></tr>';
+            return;
+        }
+
+        const nFeatures = preview[0].features.length;
+        let headHtml = "<tr>";
+        for (let i = 0; i < nFeatures; i++) {
+            headHtml += `<th>Признак ${i + 1}</th>`;
+        }
+        headHtml += "<th>Класс (y)</th></tr>";
+        el.subsampleHead.innerHTML = headHtml;
+
+        el.subsampleBody.innerHTML = preview.map(row => {
+            const cells = row.features.map(v => `<td>${v}</td>`).join("");
+            return `<tr>${cells}<td><strong>${row.label}</strong></td></tr>`;
+        }).join("");
+    }
+
+    async function loadHistory() {
+        try {
+            const res = await fetch("/api/experiments");
+            const data = await res.json();
+            cachedHistory = data;
+
+            el.lblTotalRuns.innerHTML = `<strong>Всего запусков:</strong> ${data.length}`;
+
+            if (data.length === 0) {
+                el.historyBody.innerHTML =
+                    '<tr><td colspan="9" class="empty-state">Нет сохранённых запусков</td></tr>';
+            } else {
+                el.historyBody.innerHTML = data.map(rec => `
+                    <tr>
+                        <td>${rec.id}</td>
+                        <td>${rec.created_at}</td>
+                        <td>${rec.algorithm}</td>
+                        <td>${rec.source_name}</td>
+                        <td>${rec.stream_size}</td>
+                        <td>${rec.reservoir_size}</td>
+                        <td>${rec.sampling_time_ms.toFixed(2)}</td>
+                        <td>${rec.accuracy.toFixed(4)}</td>
+                        <td>${rec.f1_score.toFixed(4)}</td>
+                    </tr>
+                `).join("");
+            }
+
+            renderCharts();
+        } catch (err) {
+            addLog(`Ошибка загрузки истории БД: ${err.message}`);
+        }
+    }
+
+    function renderCharts() {
+        const metricsCtx = document.getElementById("metricsChart").getContext("2d");
+        const balanceCtx = document.getElementById("balanceChart").getContext("2d");
+
+        if (metricsChart) metricsChart.destroy();
+        if (balanceChart) balanceChart.destroy();
+
+        const ordered = cachedHistory.slice(0, 20).reverse();
+        metricsChart = new Chart(metricsCtx, {
+            type: "line",
+            data: {
+                labels: ordered.map(r => `#${r.id}`),
+                datasets: [
+                    {
+                        label: "Accuracy",
+                        data: ordered.map(r => r.accuracy),
+                        borderColor: "#1976d2",
+                        backgroundColor: "#1976d2",
+                        tension: 0.15,
+                    },
+                    {
+                        label: "F1-macro",
+                        data: ordered.map(r => r.f1_score),
+                        borderColor: "#2e7d32",
+                        backgroundColor: "#2e7d32",
+                        tension: 0.15,
+                    },
+                ],
+            },
+            options: {
+                responsive: true,
+                maintainAspectRatio: false,
+                scales: {
+                    y: { min: 0, max: 1.05, title: { display: true, text: "Метрика" } },
+                    x: { title: { display: true, text: "Запуск" } },
+                },
+            },
+        });
+
+        const refRecord = latestRecord || (cachedHistory.length > 0 ? cachedHistory[0] : null);
+        let classLabels = [];
+        let streamPct = [];
+        let samplePct = [];
+
+        if (refRecord && refRecord.stream_distribution && refRecord.sample_distribution) {
+            const keys = Array.from(
+                new Set([
+                    ...Object.keys(refRecord.stream_distribution),
+                    ...Object.keys(refRecord.sample_distribution),
+                ])
+            ).sort();
+            const totalStream = Object.values(refRecord.stream_distribution).reduce((a, b) => a + b, 0) || 1;
+            const totalSample = Object.values(refRecord.sample_distribution).reduce((a, b) => a + b, 0) || 1;
+
+            classLabels = keys.map(c => `Класс ${c}`);
+            streamPct = keys.map(c => Number((((refRecord.stream_distribution[c] || 0) / totalStream) * 100).toFixed(2)));
+            samplePct = keys.map(c => Number((((refRecord.sample_distribution[c] || 0) / totalSample) * 100).toFixed(2)));
+        }
+
+        balanceChart = new Chart(balanceCtx, {
+            type: "bar",
+            data: {
+                labels: classLabels,
+                datasets: [
+                    { label: "Поток (%)", data: streamPct, backgroundColor: "rgba(25, 118, 210, 0.75)" },
+                    { label: "Подвыборка (%)", data: samplePct, backgroundColor: "rgba(245, 124, 0, 0.8)" },
+                ],
+            },
+            options: {
+                responsive: true,
+                maintainAspectRatio: false,
+                scales: {
+                    y: { min: 0, max: 105, title: { display: true, text: "Доля, %" } },
+                },
+            },
+        });
+    }
+
+    async function exportSubsample() {
+        try {
+            const res = await fetch("/api/experiments/export-subsample");
+            if (!res.ok) {
+                const body = await res.json();
+                alert(body.detail || "Не удалось экспортировать подвыборку.");
+                addLog(`Экспорт отменён: ${body.detail}`);
+                return;
+            }
+            const blob = await res.blob();
+            const url = URL.createObjectURL(blob);
+            const a = document.createElement("a");
+            a.href = url;
+            a.download = "exported_subsample.csv";
+            document.body.appendChild(a);
+            a.click();
+            a.remove();
+            URL.revokeObjectURL(url);
+            addLog("Обучающая подвыборка экспортирована в файл exported_subsample.csv.");
+        } catch (err) {
+            addLog(`Ошибка экспорта: ${err.message}`);
+        }
+    }
+
+    async function clearHistory() {
+        if (!confirm("Удалить всю историю экспериментов из базы данных?")) return;
+        try {
+            const res = await fetch("/api/experiments", { method: "DELETE" });
+            const body = await res.json();
+            latestRecord = null;
+            el.lblLastMetrics.innerHTML = "<strong>Последний запуск:</strong> —";
+            el.subsampleHead.innerHTML = "";
+            el.subsampleBody.innerHTML =
+                '<tr><td class="empty-state">Запустите выборку, чтобы увидеть сформированную обучающую подвыборку (до 200 строк).</td></tr>';
+            addLog(`История очищена (удалено записей: ${body.deleted}).`);
+            await loadHistory();
+        } catch (err) {
+            addLog(`Ошибка очистки БД: ${err.message}`);
+        }
+    }
+
+    // Привязка кнопок и меню
+    document.getElementById("btnRun").addEventListener("click", runExperiment);
+    document.getElementById("btnCsv").addEventListener("click", triggerCsvPicker);
+    document.getElementById("btnResetSrc").addEventListener("click", resetSource);
+    document.getElementById("btnClear").addEventListener("click", clearHistory);
+
+    document.getElementById("menuLoadCsv").addEventListener("click", triggerCsvPicker);
+    document.getElementById("menuExportCsv").addEventListener("click", exportSubsample);
+    document.getElementById("menuResetSrc").addEventListener("click", resetSource);
+    document.getElementById("menuHelp").addEventListener("click", () => openModal("helpModal"));
+    document.getElementById("menuAbout").addEventListener("click", () => openModal("aboutModal"));
+
+    document.querySelectorAll("[data-close]").forEach(btn => {
+        btn.addEventListener("click", () => closeModal(btn.dataset.close));
+    });
+    document.querySelectorAll(".modal-backdrop").forEach(backdrop => {
+        backdrop.addEventListener("click", (e) => {
+            if (e.target === backdrop) closeModal(backdrop.id);
+        });
+    });
+
+    // Горячие клавиши F1 и Esc
+    document.addEventListener("keydown", (e) => {
+        if (e.key === "F1") {
+            e.preventDefault();
+            openModal("helpModal");
+        } else if (e.key === "Escape") {
+            closeAllModals();
+        }
+    });
+
+    addLog("Веб-приложение запущено. Активная БД: {{ db_backend }}");
+    loadHistory();
+</script>
+</body>
+</html>
