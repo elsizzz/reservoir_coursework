@@ -11,6 +11,7 @@ from dotenv import load_dotenv
 from sqlalchemy import DateTime, Float, Integer, String, Text, create_engine, delete, select
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, sessionmaker
+from sqlalchemy.pool import StaticPool
 
 from src.exceptions import DatabaseOperationError
 from src.ml_evaluator import ExperimentResult
@@ -73,17 +74,13 @@ class DatabaseManager:
             "DATABASE_URL", "sqlite:///reservoir_app.db"
         )
         try:
-            connect_args = (
-                {"check_same_thread": False}
-                if self.database_url.startswith("sqlite")
-                else {}
-            )
-            self.engine = create_engine(
-                self.database_url,
-                echo=False,
-                future=True,
-                connect_args=connect_args,
-            )
+            engine_kwargs: Dict[str, Any] = {"echo": False, "future": True}
+            if self.database_url.startswith("sqlite"):
+                engine_kwargs["connect_args"] = {"check_same_thread": False}
+                if ":memory:" in self.database_url:
+                    engine_kwargs["poolclass"] = StaticPool
+
+            self.engine = create_engine(self.database_url, **engine_kwargs)
             Base.metadata.create_all(self.engine)
             self._session_factory = sessionmaker(
                 bind=self.engine, expire_on_commit=False
